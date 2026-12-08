@@ -7,15 +7,16 @@ from gdo.ui.GDT_Link import GDT_Link
 
 class module_slogans(GDO_Module):
     def gdo_dependencies(self):
-        return ['table']
+        return ['language', 'table', 'translate']
 
     def gdo_classes(self):
         return [GDO_Slogan]
 
     def gdo_init_sidebar(self, page):
         page._left_bar.add_field(GDT_Link().href(self.href('all')).text('mt_slogans_all'))
-        if texts := GDO_Slogan.footer_texts():
-            page._bottom_bar.add_field(GDT_HTML().text(' · '.join(texts)))
+        language = Application.get_lang_iso()
+        if texts := GDO_Slogan.footer_texts(language):
+            page._bottom_bar.add_field(GDT_HTML().text(f'{language.upper()} · ' + ' · '.join(texts)))
         user = Application.get_current_user()
         if user and user.is_authenticated() and user.is_staff():
             page._right_bar.add_field(GDT_Link().href(self.href('manage')).text('module_slogans'))

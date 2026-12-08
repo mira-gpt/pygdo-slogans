@@ -1,20 +1,23 @@
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from gdo.base.Application import Application
 from gdo.base.Cache import Cache
 from gdo.base.Render import Mode
 from gdo.core.GDT_String import GDT_String
+from gdo.slogans.Footer import Footer, GDO_Language, GTranslate, module_translate
 from gdo.slogans.GDO_Slogan import GDO_Slogan
 from gdo.slogans.method.all import all as public_slogans
 from gdo.slogans.method.crud import crud
 from gdo.slogans.method.manage import manage
 from gdo.slogans.module_slogans import module_slogans
+from gdo.translate.GTranslate import GTranslateError, Translation
 
 
 class SlogansTest(TestCase):
     def setUp(self):
         self.enterContext(patch.object(Application, 'get_mode', return_value=Mode.render_html))
+        self.enterContext(patch.object(Application, 'get_lang_iso', return_value='de'))
 
     def test_seed_inserts_once_and_preserves_existing_row(self):
         with patch.object(GDO_Slogan, 'table') as table, patch.object(GDO_Slogan, 'blank') as blank:
@@ -67,21 +70,97 @@ class SlogansTest(TestCase):
              patch.object(module, 'href', return_value='/slogans.all.html'):
             module.gdo_init_sidebar(page)
         footer = page._bottom_bar.add_field.call_args.args[0]
-        self.assertEqual('So geht Software heute · &lt;b&gt;Test&lt;/b&gt;', footer.render_html())
+        self.assertEqual('DE · So geht Software heute · &lt;b&gt;Test&lt;/b&gt;', footer.render_html())
         page._right_bar.add_field.assert_not_called()
 
     def test_footer_cache_hit_avoids_sql_and_writes_invalidate_after_commit(self):
         redis = Mock()
-        redis.get.return_value = b'[]'
+        redis.hget.return_value = b'[]'
         with patch.object(Cache, 'RCACHE', redis), patch.object(GDO_Slogan, 'published_query') as query, \
              patch.object(Application, 'transaction_depth', return_value=1), \
              patch.object(Application, 'defer_after_commit') as defer:
             self.assertEqual([], GDO_Slogan.footer_texts())
+            redis.hget.assert_called_once_with(Footer.CACHE_KEY, 'de')
             query.assert_not_called()
             GDO_Slogan().gdo_after_update(None)
             redis.delete.assert_not_called()
             defer.call_args.args[0]()
-            redis.delete.assert_called_once_with(GDO_Slogan.FOOTER_CACHE_KEY)
+            redis.delete.assert_called_once_with(Footer.CACHE_KEY)
+
+    def test_editing_text_clears_its_translations_but_unpublishing_does_not(self):
+        slogan = GDO_Slogan()
+        with patch.object(slogan, 'translation_object_key', return_value='["42"]'), \
+             patch.object(slogan, 'translation_table_id', return_value='8'), \
+             patch.object(slogan, 'gdo_after_create'), \
+             patch('gdo.slogans.GDO_Slogan.GDO_I18n.table') as table:
+            slogan._dirty = ['slogan_active']
+            slogan.gdo_after_update(None)
+            table.assert_not_called()
+            slogan._dirty = ['slogan_text']
+            slogan.gdo_after_update(None)
+            table.return_value.delete_by_vals.assert_called_once_with({
+                'i18n_table': '8', 'i18n_object': '["42"]', 'i18n_field': 'slogan_text',
+            })
+
+    def test_supported_footer_fills_only_missing_and_unlocks_on_failure(self):
+        import asyncio
+
+        loop = asyncio.new_event_loop()
+        self.addCleanup(loop.close)
+        row = Mock(translation_object_key=Mock(return_value='["42"]'))
+        row.gdo_val.return_value = 'Hallo'
+        row.translated.side_effect = lambda field, translations: translations.get(field, 'Hallo')
+        db = Mock(lock=Mock(return_value=True))
+        with patch.object(Cache, 'RCACHE', None), \
+             patch.object(Application, 'REQUEST_LOOP', Mock(get=Mock(return_value=loop))), \
+             patch.object(Application, 'transaction_depth', return_value=0), \
+             patch.object(Application, 'db', return_value=db), \
+             patch.object(GDO_Slogan, 'published_query') as query, \
+             patch.object(GDO_Slogan, 'translations_for') as existing, \
+             patch.object(GDO_Language, 'table') as languages, \
+             patch.object(module_translate, 'instance') as provider, \
+             patch.object(GTranslate, 'translate_many', new_callable=AsyncMock) as translate, \
+             patch.object(Footer, 'store', return_value=True) as store:
+            query.return_value.order.return_value.nocache.return_value.exec.return_value = [row]
+            languages.return_value.get_by_id.return_value.gdo_value.return_value = True
+            provider.return_value.cfg_google_api_key.return_value = 'test'
+            existing.side_effect = lambda *args: {}
+            translate.return_value = [Translation('Hello', 'de')]
+            self.assertEqual(['Hello'], Footer.texts('en'))
+            translate.assert_awaited_once_with(['Hallo'], target='en', api_key='test')
+            store.assert_called_once_with(row, 'en', 'Hello')
+            db.lock.assert_called_once_with('gdo:slogans:i18n:en', 0)
+            db.unlock.assert_called_once_with('gdo:slogans:i18n:en')
+
+            existing.side_effect = None
+            existing.return_value = {'["42"]': {'slogan_text': 'Stored'}}
+            self.assertEqual(['Stored'], Footer.texts('en'))
+            self.assertEqual(1, translate.await_count)
+
+            existing.side_effect = lambda *args: {}
+            translate.side_effect = GTranslateError('offline')
+            self.assertEqual(['Hallo'], Footer.texts('en'))
+            self.assertEqual(2, db.unlock.call_count)
+            db.lock.return_value = False
+            self.assertEqual(['Hallo'], Footer.texts('en'))
+            self.assertEqual(2, translate.await_count)
+            self.assertEqual(2, db.unlock.call_count)
+
+            languages.return_value.get_by_id.return_value.gdo_value.return_value = False
+            self.assertEqual(['Hallo'], Footer.texts('en'))
+            self.assertEqual(3, db.lock.call_count)
+
+    def test_changed_source_is_not_saved_after_translation_returns(self):
+        snapshot, current = Mock(), Mock()
+        snapshot.gdo_val.return_value = 'Old'
+        current.gdo_val.return_value = 'New'
+        with patch.object(Application, 'db') as db, patch.object(GDO_Slogan, 'published_query') as query:
+            result = query.return_value.where.return_value.for_update.return_value.exec.return_value
+            result.fetch_object.return_value = current
+            self.assertFalse(Footer.store(snapshot, 'de', 'Alt'))
+            current.set_translation.assert_not_called()
+            result.close.assert_called_once_with()
+            db.return_value.commit.assert_called_once_with()
 
     def test_slogan_uses_escaped_string_rendering(self):
         self.assertEqual('&lt;b&gt;Example&lt;/b&gt;', GDT_String().val('<b>Example</b>').render(Mode.render_html))
