@@ -6,7 +6,7 @@ The public page (`slogans.all.html`) lists published slogans. Signed-in staff
 can open **Slogans** in the right-hand menu to add, edit, publish, and unpublish
 entries (`slogans.manage.html`).
 
-Published slogans appear in the footer in the current site language. For
+The footer shows one randomly selected published slogan in the current site language. For
 supported site languages, the first request with missing translations uses
 the `translate` module's configured Google Cloud key and saves the results
 in the shared `language` module's i18n table. Only published slogan text

@@ -62,15 +62,17 @@ class SlogansTest(TestCase):
             else:
                 page._right_bar.add_field.assert_not_called()
 
-    def test_footer_shows_escaped_published_slogans_for_guests(self):
+    def test_footer_shows_one_escaped_random_slogan_for_guests(self):
         page = Mock()
         module = module_slogans()
         with patch.object(Application, 'get_current_user', return_value=None), \
              patch.object(GDO_Slogan, 'footer_texts', return_value=['So geht Software heute', '<b>Test</b>']), \
+             patch('gdo.slogans.module_slogans.choice', side_effect=lambda texts: texts[1]) as choose, \
              patch.object(module, 'href', return_value='/slogans.all.html'):
             module.gdo_init_sidebar(page)
         footer = page._bottom_bar.add_field.call_args.args[0]
-        self.assertEqual('DE · So geht Software heute · &lt;b&gt;Test&lt;/b&gt;', footer.render_html())
+        choose.assert_called_once_with(['So geht Software heute', '<b>Test</b>'])
+        self.assertEqual('DE · &lt;b&gt;Test&lt;/b&gt;', footer.render_html())
         page._right_bar.add_field.assert_not_called()
 
     def test_footer_cache_hit_avoids_sql_and_writes_invalidate_after_commit(self):
