@@ -1,0 +1,8 @@
+module_slogans = "Slogans"
+gdo_slogan = "Slogan"
+slogan_text = "Slogan"
+slogan_active = "Veröffentlicht"
+mt_slogans_all = "Slogans"
+mt_slogans_manage = "Slogans verwalten"
+mt_slogans_crud = "Slogan bearbeiten"
+link_slogans_new = "Neuer Slogan"
