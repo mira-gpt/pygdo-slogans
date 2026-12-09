@@ -15,7 +15,6 @@ class module_slogans(GDO_Module):
         return [GDO_Slogan]
 
     def gdo_init_sidebar(self, page):
-        page._left_bar.add_field(GDT_Link().href(self.href('all')).text('mt_slogans_all'))
         language = Application.get_lang_iso()
         if texts := GDO_Slogan.footer_texts(language):
             page._bottom_bar.add_field(GDT_HTML().text(f'{language.upper()} · {choice(texts)}'))

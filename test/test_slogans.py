@@ -5,6 +5,7 @@ from gdo.base.Application import Application
 from gdo.base.Cache import Cache
 from gdo.base.Render import Mode
 from gdo.core.GDT_String import GDT_String
+from gdo.form.GDT_Form import GDT_Form
 from gdo.slogans.Footer import Footer, GDO_Language, GTranslate, module_translate
 from gdo.slogans.GDO_Slogan import GDO_Slogan
 from gdo.slogans.method.all import all as public_slogans
@@ -43,7 +44,36 @@ class SlogansTest(TestCase):
         row = Mock()
         crud().gdo_form_fields(row)
         self.assertEqual(['slogan_text', 'slogan_active'], [call.args[0] for call in row.column.call_args_list])
-        self.assertFalse(crud().feature_delete())
+
+    def test_existing_slogan_gets_delete_button_on_csrf_form(self):
+        method = crud()
+        form = GDT_Form()
+        with patch.object(Application, 'IS_HTTP', True), \
+             patch.object(method, 'crud_gdo', return_value=Mock()), \
+             patch.object(method, 'gdo_form_fields', return_value=[]):
+            method.gdo_create_form(form)
+        self.assertIsNotNone(form.get_field('csrf'))
+        self.assertEqual(['edit', 'delete'], [button.get_name() for button in form.actions()._fields])
+
+    def test_delete_uses_crud_and_redirects_after_post(self):
+        method = crud()
+        slogan = Mock()
+        with patch.object(Application, 'IS_HTTP', True), \
+             patch.object(Application, 'get_request_method', return_value='GET') as request, \
+             patch.object(Application, 'status') as status, \
+             patch.object(method, 'crud_gdo', return_value=slogan), \
+             patch.object(method, 'gdo_module') as module, \
+             patch.object(method, 'msg'), patch.object(method, 'err') as err, \
+             patch.object(method, 'get_form'), patch.object(method, 'redirect') as redirect:
+            method.on_delete()
+            status.assert_called_once_with('405 Method Not Allowed')
+            err.assert_called_once_with('err_slogans_delete_post')
+            slogan.delete.assert_not_called()
+            request.return_value = 'POST'
+            module.return_value.href.return_value = '/slogans.manage.html'
+            method.on_delete()
+        slogan.delete.assert_called_once_with()
+        redirect.assert_called_once_with('/slogans.manage.html')
 
     def test_right_menu_only_for_signed_in_staff(self):
         module = module_slogans()
@@ -54,8 +84,7 @@ class SlogansTest(TestCase):
                  patch.object(GDO_Slogan, 'footer_texts', return_value=[]), \
                  patch.object(module, 'href', side_effect=lambda method: f'/slogans.{method}.html'):
                 module.gdo_init_sidebar(page)
-            public = page._left_bar.add_field.call_args.args[0]
-            self.assertEqual('/slogans.all.html', public.get_href())
+            page._left_bar.add_field.assert_not_called()
             if authenticated and staff:
                 link = page._right_bar.add_field.call_args.args[0]
                 self.assertEqual('/slogans.manage.html', link.get_href())

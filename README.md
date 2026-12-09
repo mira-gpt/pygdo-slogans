@@ -3,8 +3,8 @@
 A PyGDO module for managing and displaying business slogans.
 
 The public page (`slogans.all.html`) lists published slogans. Signed-in staff
-can open **Slogans** in the right-hand menu to add, edit, publish, and unpublish
-entries (`slogans.manage.html`).
+can open **Slogans** in the right-hand menu (`slogans.manage.html`). The
+`slogans.crud.html` form lets them add, edit, publish, unpublish, or delete entries.
 
 The footer shows one randomly selected published slogan in the current site language. For
 supported site languages, the first request with missing translations uses
@@ -16,4 +16,5 @@ Editing the original text clears its translations. The per-language Redis
 footer cache is invalidated after changes commit.
 
 Site installers can call `GDO_Slogan.seed(key, text)` with a stable key. Running
-the seed again preserves any edits and the current publication state.
+the seed again preserves any edits and the current publication state of existing
+entries. It recreates deleted seed entries; unpublish them to keep them hidden.
